@@ -25,7 +25,7 @@ npm run serve     # http://localhost:8080 (no CSP locally)
 
 ## Deploy
 
-Push to `main`. CI runs the tests, then sends a `repository_dispatch` to `FrenchCommando/pi-deploy`; its runner on the Pi pulls `/home/frenchcommando/picnic`, runs `docker compose build && up -d`, and checks `picnic.http.nyc` answers 200. The container publishes `127.0.0.1:3060`; the host nginx (`deploy/edge-picnic.conf`) terminates TLS and proxies to it.
+Push to `main` (or run the "Deploy app to Pi" workflow in pi-deploy with `picnic`). CI runs the tests, then sends a `repository_dispatch` to `FrenchCommando/pi-deploy`; its runner on the Pi pulls `/home/frenchcommando/picnic`, runs `docker compose build && up -d`, and checks `picnic.http.nyc` answers 200. The container publishes `127.0.0.1:3060`; the host nginx (`deploy/edge-picnic.conf`) terminates TLS and proxies to it.
 
 Manual fallback on the Pi:
 
