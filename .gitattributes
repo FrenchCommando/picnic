@@ -1,0 +1,3 @@
+# LF everywhere: the CSP hashes in deploy/nginx.conf are over the exact bytes
+# of index.html's inline blocks, so a CRLF checkout would change them.
+* text=auto eol=lf

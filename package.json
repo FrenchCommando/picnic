@@ -1,0 +1,10 @@
+{
+  "name": "picnic",
+  "private": true,
+  "type": "module",
+  "description": "Pixel Picnic: a single-file canvas game at picnic.http.nyc. Static site, no build step.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "serve": "python3 -m http.server 8080 --directory site"
+  }
+}

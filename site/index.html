@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Pixel Picnic</title>
+<style>
+html,body{margin:0;height:100%;background:#f6efe1;touch-action:none;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+canvas{display:block;margin:0 auto;-webkit-tap-highlight-color:transparent}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+const W = 400, H = 720;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let scale = 1;
+function resize() {
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  scale = s;
+  const d = devicePixelRatio || 1;
+  cv.style.width = W * s + 'px'; cv.style.height = H * s + 'px';
+  cv.width = Math.round(W * s * d); cv.height = Math.round(H * s * d);
+  ctx.setTransform(s * d, 0, 0, s * d, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+// ---------- Levels (original pixel art) ----------
+const LEVELS = [
+  { name: 'Strawberry', pal: { g: '#4caf50', r: '#e53950', y: '#ffd54f' }, rows: [
+    '....gg.gg...',
+    '.....ggg....',
+    '...gggggg...',
+    '..rrrggrrr..',
+    '.rrrrrrrrrr.',
+    '.ryrrrryrrr.',
+    'rrrrryrrrrrr',
+    'rrryrrrrryrr',
+    '.rrrrrrrrrr.',
+    '.rryrrryrrr.',
+    '..rrrryrr...',
+    '...rrrrr....',
+    '....rrr.....',
+  ]},
+  { name: 'Mushroom', pal: { r: '#d84336', w: '#fff8ee', b: '#8d6e63', c: '#f0dcb4' }, rows: [
+    '....rrrrrr....',
+    '..rrwwrrrrrr..',
+    '.rrwwwwrrwwrr.',
+    '.rrrwwrrrwwwr.',
+    'rrrrrrrrrrwwrr',
+    'rwwrrrwwrrrrrr',
+    'rwwwrrwwwrrrrr',
+    'rrrrrrrrrrrrrr',
+    '...bbbbbbbb...',
+    '....cccccc....',
+    '....cwcccc....',
+    '....cccccc....',
+    '...cccccwcc...',
+    '...cccccccc...',
+  ]},
+  { name: 'Watermelon', pal: { g: '#2e7d32', l: '#aed581', r: '#ef5350', k: '#263238' }, rows: [
+    'gggggggggggggg',
+    'gllllllllllllg',
+    '.lrrrrrrrrrrl.',
+    '.rrkrrrrrkrrr.',
+    '..rrrrkrrrrr..',
+    '..rrrrrrrrrr..',
+    '...rrkrrrkr...',
+    '...rrrrrrrr...',
+    '....rrrrrr....',
+    '....rrkrrr....',
+    '.....rrrr.....',
+    '.....rkrr.....',
+    '......rr......',
+  ]},
+  { name: 'Cupcake', pal: { p: '#f48fb1', w: '#fff3f8', s: '#7e57c2', y: '#ffca28', o: '#ffb74d', b: '#a1887f' }, rows: [
+    '.......rr.......',
+    '......rrr.......',
+    '.....wwwww......',
+    '...wwppwwpww....',
+    '..wppppsppppw...',
+    '.wppsppppppspw..',
+    '.pppppyppspppp..',
+    'ppsppppppppppyp.',
+    'pppppsppppsppppp',
+    '.oboboboboboboo.',
+    '.oboboboboboboo.',
+    '..obobobobobob..',
+    '..obobobobobob..',
+    '...obobobobob...',
+  ].map(s => s), palExtra: { r: '#c62828' } },
+  { name: 'Sunflower', pal: { y: '#fdd835', o: '#fb8c00', d: '#5d4037', g: '#43a047' }, rows: [
+    '.....y..y.....',
+    '..y.yyyyyy.y..',
+    '..yyyooooyyy..',
+    '.yyyoddddoyyy.',
+    'yyyoddddddoyyy',
+    '.yyoddooddoyy.',
+    'yyyoddddddoyyy',
+    '.yyyoddddoyyy.',
+    '..yyyooooyyy..',
+    '..y.yyyyyy.y..',
+    '.....yggy.....',
+    '..gg..gg..gg..',
+    '...gggggggg...',
+    '......gg......',
+  ]},
+];
+LEVELS[3].pal.r = '#c62828';
+
+// ---------- Layout ----------
+const TRAY = 5, PICKABLE = 3, SHOWN = 4, MAX_ANTS = 3, ANT_SPEED = 300;
+const TRAY_Y = 492, SLOT = 62, SLOT_GAP = 9;
+const TRAY_X0 = (W - (TRAY * SLOT + (TRAY - 1) * SLOT_GAP)) / 2;
+const BELT_Y = 588, BOX = 74, BOX_GAP = 14;
+const BELT_X0 = (W - (SHOWN * BOX + (SHOWN - 1) * BOX_GAP)) / 2;
+const slotX = i => TRAY_X0 + i * (SLOT + SLOT_GAP);
+const beltX = i => BELT_X0 + i * (BOX + BOX_GAP);
+
+let levelIdx = 0, grid, rows, cols, cell, ox, oy, queue, tray, ants, parts, state, totalPx, beltPhase = 0, overlayT = 0, levelPal;
+
+function isExp(g, i) {
+  const r = Math.floor(i / cols), c = i % cols;
+  if (r === 0 || c === 0 || r === rows - 1 || c === cols - 1) return true;
+  return !g[i - 1] || !g[i + 1] || !g[i - cols] || !g[i + cols];
+}
+
+function loadLevel(i) {
+  const lv = LEVELS[i % LEVELS.length];
+  levelPal = lv.pal;
+  rows = lv.rows.length; cols = Math.max(...lv.rows.map(r => r.length));
+  grid = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const ch = lv.rows[r][c] || '.';
+    grid.push(ch === '.' ? null : { key: ch, col: lv.pal[ch], claimed: false, a: 0 });
+  }
+  cell = Math.floor(352 / Math.max(rows, cols));
+  ox = (W - cols * cell) / 2; oy = 92 + (370 - rows * cell) / 2;
+  totalPx = grid.filter(Boolean).length;
+  queue = buildQueue();
+  queue.forEach((b, k) => { b.x = beltX(Math.min(k, SHOWN)) + 40 * k; b.y = BELT_Y; });
+  tray = new Array(TRAY).fill(null);
+  ants = []; parts = []; state = 'play'; overlayT = 0;
+}
+
+// Build a solvable box order by peeling the picture from the outside in.
+function buildQueue() {
+  const g = grid.map(p => p ? p.key : null);
+  let left = g.filter(Boolean).length;
+  const q = [];
+  // later levels: smaller boxes and more shuffling
+  const lvl = levelIdx;
+  while (left > 0) {
+    const ex = {};
+    for (let i = 0; i < g.length; i++) if (g[i] && isExp(g, i)) ex[g[i]] = (ex[g[i]] || 0) + 1;
+    const keys = Object.keys(ex);
+    let tot = keys.reduce((s, k) => s + ex[k], 0), roll = Math.random() * tot, k = keys[0];
+    for (const kk of keys) { roll -= ex[kk]; if (roll <= 0) { k = kk; break; } }
+    const target = 5 + Math.floor(Math.random() * 6);
+    let got = 0;
+    while (got < target) {
+      const cand = [];
+      for (let i = 0; i < g.length; i++) if (g[i] === k && isExp(g, i)) cand.push(i);
+      if (!cand.length) break;
+      g[cand[Math.floor(Math.random() * cand.length)]] = null;
+      got++; left--;
+    }
+    q.push({ key: k, col: levelPal[k], cap: got });
+  }
+  const swapP = Math.min(0.25 + lvl * 0.08, 0.6);
+  for (let i = 0; i < q.length - 1; i++) if (Math.random() < swapP) { [q[i], q[i + 1]] = [q[i + 1], q[i]]; i++; }
+  return q;
+}
+
+// ---------- Helpers ----------
+function shade(hex, f) {
+  const n = parseInt(hex.slice(1), 16);
+  let r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  if (f < 0) { r *= 1 + f; g *= 1 + f; b *= 1 + f; }
+  else { r += (255 - r) * f; g += (255 - g) * f; b += (255 - b) * f; }
+  return `rgb(${r | 0},${g | 0},${b | 0})`;
+}
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+const pxCenter = i => [ox + (i % cols) * cell + cell / 2, oy + Math.floor(i / cols) * cell + cell / 2];
+
+// ---------- Input ----------
+cv.addEventListener('pointerdown', e => {
+  const rect = cv.getBoundingClientRect();
+  const x = (e.clientX - rect.left) / scale, y = (e.clientY - rect.top) / scale;
+  if (state !== 'play') {
+    if (overlayT > 0.4) { if (state === 'win') levelIdx++; loadLevel(levelIdx); }
+    return;
+  }
+  // restart button
+  if (x > W - 58 && x < W - 14 && y > 16 && y < 56) { loadLevel(levelIdx); return; }
+  if (y > BELT_Y - 6 && y < BELT_Y + BOX + 6) {
+    for (let k = 0; k < Math.min(PICKABLE, queue.length); k++) {
+      const bx = beltX(k);
+      if (x > bx - 6 && x < bx + BOX + 6) { pick(k); return; }
+    }
+  }
+});
+
+function pick(k) {
+  const s = tray.indexOf(null);
+  if (s < 0) { shakeT = 0.35; return; }
+  const b = queue.splice(k, 1)[0];
+  tray[s] = { ...b, left: b.cap, out: 0, done: 0, cd: 0.25, slot: s, x: b.x, y: b.y, pop: 0 };
+}
+let shakeT = 0;
+
+// ---------- Update ----------
+function findTarget(b) {
+  const [hx, hy] = [slotX(b.slot) + SLOT / 2, TRAY_Y];
+  let best = -1, bd = 1e9;
+  for (let i = 0; i < grid.length; i++) {
+    const p = grid[i];
+    if (!p || p.claimed || p.key !== b.key || !isExp(grid, i)) continue;
+    const [x, y] = pxCenter(i), d = (x - hx) ** 2 + (y - hy) ** 2;
+    if (d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
+
+function update(dt) {
+  beltPhase = (beltPhase + dt * 18) % 20;
+  if (shakeT > 0) shakeT -= dt;
+  // belt boxes slide into place
+  queue.forEach((b, k) => { const tx = beltX(Math.min(k, SHOWN)); b.x += (tx - b.x) * Math.min(1, dt * 10); });
+  for (const p of grid) if (p && p.a < 1) p.a = Math.min(1, p.a + dt * 3);
+
+  for (let s = 0; s < TRAY; s++) {
+    const b = tray[s]; if (!b) continue;
+    b.x += (slotX(s) - 6 - b.x) * Math.min(1, dt * 14);
+    b.y += (TRAY_Y - b.y) * Math.min(1, dt * 14);
+    if (b.done >= b.cap) { b.pop += dt * 4; if (b.pop >= 1) tray[s] = null; continue; }
+    b.cd -= dt;
+    if (b.left > 0 && b.out < MAX_ANTS && b.cd <= 0 && Math.abs(b.y - TRAY_Y) < 4) {
+      const t = findTarget(b);
+      if (t >= 0) {
+        grid[t].claimed = true; b.left--; b.out++; b.cd = 0.16;
+        const hx = slotX(s) + SLOT / 2, hy = TRAY_Y + 6;
+        const [tx, ty] = pxCenter(t);
+        ants.push({ x: hx, y: hy, hx, hy, tx, ty, i: t, box: b, st: 'out', carry: null, ph: Math.random() * 6, ang: Math.atan2(ty - hy, tx - hx) });
+      }
+    }
+  }
+
+  for (let a = ants.length - 1; a >= 0; a--) {
+    const n = ants[a];
+    const gx = n.st === 'out' ? n.tx : n.hx, gy = n.st === 'out' ? n.ty : n.hy;
+    const dx = gx - n.x, dy = gy - n.y, d = Math.hypot(dx, dy), step = ANT_SPEED * dt;
+    n.ph += dt * 30;
+    if (d > 0.01) n.ang = Math.atan2(dy, dx);
+    if (d <= step) {
+      n.x = gx; n.y = gy;
+      if (n.st === 'out') {
+        n.carry = grid[n.i].col; grid[n.i] = null; n.st = 'back';
+        for (let q = 0; q < 4; q++) parts.push({ x: gx, y: gy, vx: (Math.random() - .5) * 90, vy: (Math.random() - .5) * 90, life: .4, col: n.carry });
+      } else {
+        n.box.out--; n.box.done++; ants.splice(a, 1);
+      }
+    } else { n.x += dx / d * step; n.y += dy / d * step; }
+  }
+  for (let p = parts.length - 1; p >= 0; p--) {
+    const q = parts[p]; q.life -= dt; q.x += q.vx * dt; q.y += q.vy * dt;
+    if (q.life <= 0) parts.splice(p, 1);
+  }
+
+  if (state === 'play') {
+    const leftPx = grid.filter(Boolean).length;
+    if (leftPx === 0 && ants.length === 0) { state = 'win'; overlayT = 0; }
+    else if (ants.length === 0) {
+      const canWork = tray.some(b => b && b.done < b.cap && (b.left === 0 || findTarget(b) >= 0));
+      const traySpace = tray.includes(null) && queue.length > 0;
+      if (!canWork && !traySpace) { state = 'lose'; overlayT = 0; }
+    }
+  } else overlayT += dt;
+}
+
+// ---------- Draw ----------
+function drawGingham(y0, h) {
+  ctx.save(); ctx.beginPath(); ctx.rect(0, y0, W, h); ctx.clip();
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, y0, W, h);
+  ctx.fillStyle = 'rgba(214,69,69,.35)';
+  for (let x = 0; x < W; x += 20) ctx.fillRect(x, y0, 10, h);
+  for (let y = y0; y < y0 + h; y += 20) ctx.fillRect(0, y, W, 10);
+  ctx.restore();
+}
+
+function drawAnt(n) {
+  ctx.save(); ctx.translate(n.x, n.y); ctx.rotate(n.ang);
+  const wig = Math.sin(n.ph) * 2.2;
+  ctx.strokeStyle = '#2b1a10'; ctx.lineWidth = 1.3; ctx.lineCap = 'round';
+  for (const lx of [-3, 0, 3]) {
+    const w = (lx === 0 ? -wig : wig);
+    ctx.beginPath(); ctx.moveTo(lx, 0); ctx.lineTo(lx + w, -6); ctx.moveTo(lx, 0); ctx.lineTo(lx - w, 6); ctx.stroke();
+  }
+  ctx.beginPath(); ctx.moveTo(7, -1); ctx.lineTo(11, -4); ctx.moveTo(7, 1); ctx.lineTo(11, 4); ctx.stroke();
+  ctx.fillStyle = '#3e2418';
+  ctx.beginPath(); ctx.ellipse(-6, 0, 4.2, 3.4, 0, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(0, 0, 2.8, 2.2, 0, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(5.5, 0, 2.8, 2.6, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.beginPath(); ctx.arc(-7, -1.3, 1.2, 0, 7); ctx.fill();
+  if (n.carry) {
+    ctx.fillStyle = n.carry; ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 1;
+    rr(9, -3.5, 7, 7, 1.5); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawBox(x, y, size, col, label, dim, pop) {
+  ctx.save();
+  const s = 1 + (pop || 0) * 0.3;
+  ctx.globalAlpha = (dim ? 0.45 : 1) * (1 - (pop || 0));
+  ctx.translate(x + size / 2, y + size / 2); ctx.scale(s, s);
+  const h = size / 2;
+  ctx.fillStyle = 'rgba(0,0,0,.15)'; rr(-h + 2, -h + 4, size, size, 10); ctx.fill();
+  ctx.fillStyle = col; rr(-h, -h, size, size, 10); ctx.fill();
+  ctx.strokeStyle = shade(col, -0.35); ctx.lineWidth = 3; rr(-h + 1.5, -h + 1.5, size - 3, size - 3, 9); ctx.stroke();
+  // crate slats
+  ctx.strokeStyle = shade(col, -0.18); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-h + 6, -h * 0.25); ctx.lineTo(h - 6, -h * 0.25); ctx.stroke();
+  // little ant door
+  ctx.fillStyle = shade(col, -0.55);
+  ctx.beginPath(); ctx.arc(0, -h + 1, size * 0.13, 0, Math.PI); ctx.fill();
+  // count
+  ctx.font = `800 ${Math.round(size * 0.36)}px system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(40,25,15,.75)'; ctx.strokeText(label, 0, h * 0.25);
+  ctx.fillStyle = '#fff'; ctx.fillText(label, 0, h * 0.25);
+  ctx.restore();
+}
+
+function draw() {
+  ctx.fillStyle = '#f6efe1'; ctx.fillRect(0, 0, W, H);
+  drawGingham(0, 70);
+  // header
+  ctx.fillStyle = 'rgba(255,255,255,.9)'; rr(12, 12, W - 24, 48, 14); ctx.fill();
+  ctx.fillStyle = '#5a3825'; ctx.font = '800 22px system-ui,sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('Pixel Picnic', 26, 36);
+  ctx.font = '600 13px system-ui,sans-serif'; ctx.fillStyle = '#8a6a55';
+  const lv = LEVELS[levelIdx % LEVELS.length];
+  ctx.fillText(`Level ${levelIdx + 1} · ${lv.name}`, 170, 36);
+  // restart
+  ctx.fillStyle = '#f3e3cf'; rr(W - 56, 18, 38, 36, 10); ctx.fill();
+  ctx.strokeStyle = '#5a3825'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(W - 37, 36, 8, -0.3, 4.6); ctx.stroke();
+  ctx.fillStyle = '#5a3825'; ctx.beginPath(); ctx.moveTo(W - 27, 31); ctx.lineTo(W - 30, 38); ctx.lineTo(W - 35, 31); ctx.fill();
+
+  // progress
+  const leftPx = grid.filter(Boolean).length, prog = 1 - leftPx / totalPx;
+  ctx.fillStyle = '#e8d9c4'; rr(24, 76, W - 48, 8, 4); ctx.fill();
+  ctx.fillStyle = '#7cb342'; rr(24, 76, Math.max(8, (W - 48) * prog), 8, 4); ctx.fill();
+
+  // board plate
+  ctx.fillStyle = 'rgba(90,56,37,.12)'; rr(18, 100, W - 36, 372, 22); ctx.fill();
+  ctx.fillStyle = '#fffaf2'; rr(14, 94, W - 28, 372, 22); ctx.fill();
+  for (let i = 0; i < grid.length; i++) {
+    const p = grid[i]; if (!p) continue;
+    const x = ox + (i % cols) * cell, y = oy + Math.floor(i / cols) * cell;
+    const sz = (cell - 2) * (0.6 + 0.4 * p.a), off = (cell - sz) / 2;
+    ctx.globalAlpha = p.claimed ? 0.55 : 1;
+    ctx.fillStyle = p.col; rr(x + off, y + off, sz, sz, 4); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.28)'; rr(x + off + 2, y + off + 2, sz * 0.45, sz * 0.22, 2); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,.10)'; ctx.fillRect(x + off + 2, y + off + sz - 3, sz - 4, 2);
+    ctx.globalAlpha = 1;
+  }
+
+  // tray
+  const sh = shakeT > 0 ? Math.sin(shakeT * 60) * 4 : 0;
+  ctx.fillStyle = '#e9d6bd'; rr(TRAY_X0 - 10 + sh, TRAY_Y - 14, W - 2 * TRAY_X0 + 20, SLOT + 28, 18); ctx.fill();
+  for (let s = 0; s < TRAY; s++) {
+    ctx.fillStyle = '#d8c0a2'; rr(slotX(s) + sh, TRAY_Y, SLOT, SLOT, 12); ctx.fill();
+  }
+  for (const b of tray) if (b) drawBox(b.x + 6 + sh, b.y, SLOT, b.col, String(b.cap - b.done), false, b.pop);
+
+  // belt
+  ctx.fillStyle = '#6d5a4d'; rr(8, BELT_Y - 14, W - 16, BOX + 28, 18); ctx.fill();
+  ctx.save(); rr(14, BELT_Y - 8, W - 28, BOX + 16, 14); ctx.clip();
+  ctx.fillStyle = '#4e3f36'; ctx.fillRect(0, BELT_Y - 8, W, BOX + 16);
+  ctx.fillStyle = 'rgba(255,255,255,.06)';
+  for (let x = -20 + beltPhase; x < W; x += 20) ctx.fillRect(x, BELT_Y - 8, 8, BOX + 16);
+  ctx.restore();
+  for (let k = Math.min(queue.length, SHOWN + 1) - 1; k >= 0; k--) {
+    const b = queue[k];
+    if (k >= SHOWN) continue;
+    drawBox(b.x, BELT_Y, BOX, b.col, String(b.cap), k >= PICKABLE, 0);
+  }
+  ctx.fillStyle = '#8a6a55'; ctx.font = '600 13px system-ui,sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText(queue.length > SHOWN ? `+${queue.length - SHOWN} more crates coming` : queue.length ? 'last crates!' : 'no crates left', W / 2, BELT_Y + BOX + 32);
+  ctx.fillStyle = '#a58b77'; ctx.font = '500 12px system-ui,sans-serif';
+  ctx.fillText('Tap one of the first 3 crates to send its ants to the picnic', W / 2, BELT_Y + BOX + 52);
+
+  for (const q of parts) { ctx.globalAlpha = q.life / 0.4; ctx.fillStyle = q.col; ctx.fillRect(q.x - 2, q.y - 2, 4, 4); }
+  ctx.globalAlpha = 1;
+  for (const n of ants) drawAnt(n);
+
+  if (state !== 'play') {
+    const a = Math.min(1, overlayT * 3);
+    ctx.fillStyle = `rgba(60,38,25,${0.55 * a})`; ctx.fillRect(0, 0, W, H);
+    ctx.save(); ctx.globalAlpha = a; ctx.translate(W / 2, H / 2 - 30); ctx.scale(0.8 + 0.2 * a, 0.8 + 0.2 * a);
+    ctx.fillStyle = '#fffaf2'; rr(-150, -90, 300, 180, 24); ctx.fill();
+    ctx.textAlign = 'center'; ctx.fillStyle = '#5a3825';
+    ctx.font = '800 30px system-ui,sans-serif';
+    ctx.fillText(state === 'win' ? 'Picnic cleared!' : 'Tray jammed!', 0, -40);
+    ctx.font = '500 15px system-ui,sans-serif'; ctx.fillStyle = '#8a6a55';
+    ctx.fillText(state === 'win' ? 'The ants carried off every crumb.' : 'No crate in the tray can reach its color.', 0, -5);
+    ctx.fillStyle = state === 'win' ? '#7cb342' : '#e57373'; rr(-80, 25, 160, 46, 23); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = '700 18px system-ui,sans-serif';
+    ctx.fillText(state === 'win' ? 'Next level' : 'Try again', 0, 49);
+    ctx.restore();
+  }
+}
+
+let last = performance.now();
+function frame(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  update(dt); draw();
+  requestAnimationFrame(frame);
+}
+loadLevel(0);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
